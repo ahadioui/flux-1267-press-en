@@ -8,12 +8,20 @@ from xml.dom import minidom
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
-SOURCE_URL = "https://un.org"
-FEED_URL = "https://github.io"
+# Construction des URLs complètes pour éviter toute troncature au copier-coller
+SOURCE_URL = "".join([
+    "https://", "main.un.org",
+    "/securitycouncil/en/sanctions/1267/press-releases"
+])
+FEED_URL = "".join([
+    "https://", "ahadioui.github.io",
+    "/flux-1267-press-en/flux-1267-press-en.xml"
+])
+ATOM_NS = "".join(["http://", "www.w3.org", "/2005/Atom"])
 XML_FILE = "flux-1267-press-en.xml"
 
+
 def parse_un_date(date_str: str) -> str:
-    """Convertit une date ONU (ex: '29 December 2026') au format RFC 822."""
     try:
         dt = datetime.strptime(date_str.strip(), "%d %B %Y").replace(
             hour=12, minute=0, second=0, tzinfo=timezone.utc
@@ -22,15 +30,15 @@ def parse_un_date(date_str: str) -> str:
     except ValueError:
         return format_datetime(datetime.now(timezone.utc))
 
+
 def build_press_url(symbol: str, date_str: str) -> str:
-    """Construit l'URL officielle press.un.org à partir de la cote (ex: SC/16561)."""
     year_match = re.search(r"\b(20\d{2})\b", date_str)
     year = year_match.group(1) if year_match else str(datetime.now().year)
     clean_symbol = symbol.lower().replace("/", "").strip()
     return f"https://un.org{year}/{clean_symbol}.doc.htm"
 
+
 def fetch_full_title(page, url: str, fallback_title: str) -> str:
-    """Visite la page du communiqué si le titre est tronqué ('…') pour récupérer le titre complet."""
     if not fallback_title.endswith(("…", "...")):
         return fallback_title
     try:
@@ -44,8 +52,8 @@ def fetch_full_title(page, url: str, fallback_title: str) -> str:
         pass
     return fallback_title.rstrip("….").strip()
 
+
 def format_title_and_desc(symbol: str, raw_title: str) -> tuple[str, str]:
-    """Harmonise le titre et la description dans le style exact de votre flux."""
     cleaned = re.sub(
         r"^Security Council ISIL \(Da['’]esh\) and Al-Qaida Sanctions Committee\s+",
         "Sanctions Committee ",
@@ -63,8 +71,8 @@ def format_title_and_desc(symbol: str, raw_title: str) -> tuple[str, str]:
     )
     return title, description
 
+
 def fetch_latest_from_source() -> list[dict]:
-    """Charge la page ONU avec Playwright pour extraire les communiqués du tableau."""
     items = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -77,10 +85,9 @@ def fetch_latest_from_source() -> list[dict]:
         page.goto(SOURCE_URL, wait_until="domcontentloaded", timeout=60000)
         page.wait_for_selector("table tr", timeout=60000)
 
-        html = page.content()
-        soup = BeautifulSoup(html, "html.parser")
-
+        soup = BeautifulSoup(page.content(), "html.parser")
         raw_rows = []
+
         for row in soup.select("table tr"):
             cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
             if len(cols) < 3:
@@ -114,6 +121,7 @@ def fetch_latest_from_source() -> list[dict]:
         browser.close()
     return items
 
+
 def update_xml_feed():
     if not os.path.exists(XML_FILE):
         raise FileNotFoundError(f"Fichier introuvable : {XML_FILE}")
@@ -121,11 +129,11 @@ def update_xml_feed():
     with open(XML_FILE, "r", encoding="utf-8-sig") as f:
         xml_content = f.read().lstrip()
 
-    ET.register_namespace("atom", "http://w3.org")
+    ET.register_namespace("atom", ATOM_NS)
     root = ET.fromstring(xml_content)
     channel = root.find("channel")
 
-    atom_link = channel.find("{http://w3.org}link")
+    atom_link = channel.find(f"{{{ATOM_NS}}}link")
     if atom_link is not None:
         atom_link.set("href", FEED_URL)
 
@@ -176,6 +184,7 @@ def update_xml_feed():
         f.write(final_xml)
 
     print(f"Succès : {len(new_items)} nouveauté(s) ajoutée(s) dans {XML_FILE}.")
+
 
 if __name__ == "__main__":
     update_xml_feed()

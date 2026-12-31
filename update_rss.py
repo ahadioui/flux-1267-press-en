@@ -12,7 +12,6 @@ SOURCE_URL = "https://un.org"
 FEED_URL = "https://github.io"
 XML_FILE = "flux-1267-press-en.xml"
 
-
 def parse_un_date(date_str: str) -> str:
     """Convertit une date ONU (ex: '29 December 2026') au format RFC 822."""
     try:
@@ -23,7 +22,6 @@ def parse_un_date(date_str: str) -> str:
     except ValueError:
         return format_datetime(datetime.now(timezone.utc))
 
-
 def build_press_url(symbol: str, date_str: str) -> str:
     """Construit l'URL officielle press.un.org à partir de la cote (ex: SC/16561)."""
     year_match = re.search(r"\b(20\d{2})\b", date_str)
@@ -31,13 +29,12 @@ def build_press_url(symbol: str, date_str: str) -> str:
     clean_symbol = symbol.lower().replace("/", "").strip()
     return f"https://un.org{year}/{clean_symbol}.doc.htm"
 
-
 def fetch_full_title(page, url: str, fallback_title: str) -> str:
     """Visite la page du communiqué si le titre est tronqué ('…') pour récupérer le titre complet."""
     if not fallback_title.endswith(("…", "...")):
         return fallback_title
     try:
-        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
         h1 = page.locator("h1").first
         if h1.count() > 0:
             full_text = h1.inner_text().strip()
@@ -46,7 +43,6 @@ def fetch_full_title(page, url: str, fallback_title: str) -> str:
     except Exception:
         pass
     return fallback_title.rstrip("….").strip()
-
 
 def format_title_and_desc(symbol: str, raw_title: str) -> tuple[str, str]:
     """Harmonise le titre et la description dans le style exact de votre flux."""
@@ -67,9 +63,8 @@ def format_title_and_desc(symbol: str, raw_title: str) -> tuple[str, str]:
     )
     return title, description
 
-
 def fetch_latest_from_source() -> list[dict]:
-    """Charge la page ONU avec un vrai navigateur headless pour lire le tableau JS."""
+    """Charge la page ONU avec Playwright pour extraire les communiqués du tableau."""
     items = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -79,14 +74,14 @@ def fetch_latest_from_source() -> list[dict]:
         page = context.new_page()
 
         print(f"Connexion à la source : {SOURCE_URL}")
-        page.goto(SOURCE_URL, wait_until="networkidle", timeout=60000)
-        page.wait_for_selector("table tbody tr", timeout=30000)
+        page.goto(SOURCE_URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_selector("table tr", timeout=60000)
 
         html = page.content()
         soup = BeautifulSoup(html, "html.parser")
 
         raw_rows = []
-        for row in soup.select("table tbody tr"):
+        for row in soup.select("table tr"):
             cols = [td.get_text(" ", strip=True) for td in row.find_all("td")]
             if len(cols) < 3:
                 continue
@@ -103,7 +98,6 @@ def fetch_latest_from_source() -> list[dict]:
 
             raw_rows.append((symbol, date_str, raw_title, link))
 
-        # Récupération des titres complets pour les nouvelles entrées tronquées
         for symbol, date_str, raw_title, link in raw_rows:
             complete_title = fetch_full_title(page, link, raw_title)
             title, description = format_title_and_desc(symbol, complete_title)
@@ -120,12 +114,10 @@ def fetch_latest_from_source() -> list[dict]:
         browser.close()
     return items
 
-
 def update_xml_feed():
     if not os.path.exists(XML_FILE):
         raise FileNotFoundError(f"Fichier introuvable : {XML_FILE}")
 
-    # Lecture en utf-8-sig pour éliminer tout BOM invisible
     with open(XML_FILE, "r", encoding="utf-8-sig") as f:
         xml_content = f.read().lstrip()
 
@@ -137,7 +129,6 @@ def update_xml_feed():
     if atom_link is not None:
         atom_link.set("href", FEED_URL)
 
-    # Liste des cotes déjà présentes dans le XML
     existing_guids = {
         item.findtext("guid").strip()
         for item in channel.findall("item")
@@ -151,7 +142,6 @@ def update_xml_feed():
         print("Aucune nouveauté trouvée sur le site de l'ONU.")
         return
 
-    # Insertion des nouveautés tout en haut (avant le premier <item> existant)
     channel_children = list(channel)
     first_item_index = next(
         (i for i, el in enumerate(channel_children) if el.tag == "item"),
@@ -175,7 +165,6 @@ def update_xml_feed():
     if last_build is not None:
         last_build.text = format_datetime(datetime.now(timezone.utc))
 
-    # Écriture propre en UTF-8 pur sans BOM ni lignes vides superflues
     raw_bytes = ET.tostring(root, encoding="utf-8")
     dom = minidom.parseString(raw_bytes)
     pretty_lines = [
@@ -187,7 +176,6 @@ def update_xml_feed():
         f.write(final_xml)
 
     print(f"Succès : {len(new_items)} nouveauté(s) ajoutée(s) dans {XML_FILE}.")
-
 
 if __name__ == "__main__":
     update_xml_feed()
